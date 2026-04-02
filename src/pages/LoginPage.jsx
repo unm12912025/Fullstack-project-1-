@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import { authAPI } from "../services/api";
 import "./LoginPage.css";
 
 export default function LoginPage() {
@@ -33,7 +34,7 @@ export default function LoginPage() {
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: "" }));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const validationErrors = validate();
     if (Object.keys(validationErrors).length > 0) {
@@ -43,28 +44,31 @@ export default function LoginPage() {
 
     setLoading(true);
 
-    // Verify against stored user (demo logic)
-    const stored = JSON.parse(localStorage.getItem("luxe_registered_user") || "{}");
-    setTimeout(() => {
+    try {
+      const response = await authAPI.login({
+        email: formData.email,
+        password: formData.password,
+      });
+
+      // Save token and user data
+      localStorage.setItem("luxe_token", response.data.tokens.accessToken);
+      localStorage.setItem("luxe_refresh_token", response.data.tokens.refreshToken);
+      localStorage.setItem(
+        "luxe_session",
+        JSON.stringify({ 
+          name: response.data.user.name, 
+          email: response.data.user.email, 
+          loggedIn: true,
+          userId: response.data.user.id,
+        })
+      );
+
       setLoading(false);
-      if (stored.email === formData.email && stored.password === formData.password) {
-        // Save session
-        localStorage.setItem(
-          "luxe_session",
-          JSON.stringify({ name: stored.name, email: stored.email, loggedIn: true })
-        );
-        navigate("/");
-      } else if (!stored.email) {
-        // No registered user — allow demo login
-        localStorage.setItem(
-          "luxe_session",
-          JSON.stringify({ name: "Guest", email: formData.email, loggedIn: true })
-        );
-        navigate("/");
-      } else {
-        setErrors({ password: "Incorrect email or password" });
-      }
-    }, 1400);
+      navigate("/");
+    } catch (error) {
+      setLoading(false);
+      setErrors({ password: error.message || "Invalid email or password" });
+    }
   };
 
   return (

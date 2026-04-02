@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { authAPI } from "../services/api";
 import "./SignupPage.css";
 
 export default function SignupPage() {
@@ -23,9 +24,11 @@ export default function SignupPage() {
       newErrors.email = "Enter a valid email address";
     if (formData.password.length < 8)
       newErrors.password = "Password must be at least 8 characters";
+    else if (!formData.password.match(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/))
+      newErrors.password = "Password must contain uppercase, lowercase, and a number";
     if (formData.password !== formData.confirmPassword)
       newErrors.confirmPassword = "Passwords do not match";
-    if (!formData.phone.match(/^\+?[\d\s]{10,}/))
+    if (formData.phone && !formData.phone.match(/^\+?[\d\s]{10,}$/))
       newErrors.phone = "Enter a valid phone number";
     return newErrors;
   };
@@ -36,7 +39,7 @@ export default function SignupPage() {
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: "" }));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const validationErrors = validate();
     if (Object.keys(validationErrors).length > 0) {
@@ -44,18 +47,44 @@ export default function SignupPage() {
       return;
     }
     setLoading(true);
-    // Save user data to localStorage to pass to login page
-    const userData = {
-      name: formData.name,
-      email: formData.email,
-      phone: formData.phone,
-      password: formData.password, // In real app, never store plain password
-    };
-    localStorage.setItem("luxe_registered_user", JSON.stringify(userData));
-    setTimeout(() => {
+
+    try {
+      const response = await authAPI.register({
+        name: formData.name,
+        email: formData.email,
+        password: formData.password,
+        phone: formData.phone,
+      });
+
+      // Save token and user data
+      localStorage.setItem("luxe_token", response.data.tokens.accessToken);
+      localStorage.setItem("luxe_refresh_token", response.data.tokens.refreshToken);
+      localStorage.setItem(
+        "luxe_session",
+        JSON.stringify({ 
+          name: response.data.user.name, 
+          email: response.data.user.email, 
+          loggedIn: true,
+          userId: response.data.user.id,
+        })
+      );
+
       setLoading(false);
-      navigate("/login", { state: { email: formData.email, fromSignup: true } });
-    }, 1500);
+      navigate("/", { state: { fromSignup: true } });
+    } catch (error) {
+      setLoading(false);
+      // Show backend validation errors
+      const errorMsg = error.message || "Registration failed. Please try again.";
+      if (errorMsg.includes("email") || errorMsg.includes("Email")) {
+        setErrors({ email: errorMsg });
+      } else if (errorMsg.includes("password") || errorMsg.includes("Password")) {
+        setErrors({ password: errorMsg });
+      } else if (errorMsg.includes("phone")) {
+        setErrors({ phone: errorMsg });
+      } else {
+        setErrors({ email: errorMsg });
+      }
+    }
   };
 
   return (
@@ -164,7 +193,7 @@ export default function SignupPage() {
                     id="password"
                     name="password"
                     type={showPassword ? "text" : "password"}
-                    placeholder="Min. 8 characters"
+                    placeholder="e.g., Password123"
                     value={formData.password}
                     onChange={handleChange}
                     autoComplete="new-password"
@@ -178,6 +207,7 @@ export default function SignupPage() {
                     {showPassword ? "🙈" : "👁️"}
                   </button>
                 </div>
+                <span className="password-hint">Min 8 chars, uppercase, lowercase & number</span>
                 {errors.password && (
                   <span className="error-msg">{errors.password}</span>
                 )}

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { cartAPI } from "../services/api";
 import "./LandingPage.css";
 
 // ── Data ──────────────────────────────────────────────────
@@ -37,7 +38,7 @@ export default function LandingPage() {
   const [session, setSession] = useState(null);
   const [activeFilter, setActiveFilter] = useState("All");
   const [wishlist, setWishlist] = useState([]);
-  const [cart, setCart] = useState([]);
+  const [cart, setCart] = useState({ items: [], subtotal: 0, total: 0 });
   const [cartOpen, setCartOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -56,8 +57,21 @@ export default function LandingPage() {
     const stored = JSON.parse(localStorage.getItem("luxe_session") || "null");
     setSession(stored);
     const timer = setInterval(() => setHeroIndex((i) => (i + 1) % HERO_SLIDES.length), 5000);
+    // Fetch cart from backend if logged in
+    if (localStorage.getItem("luxe_token")) {
+      fetchCart();
+    }
     return () => clearInterval(timer);
   }, []);
+
+  const fetchCart = async () => {
+    try {
+      const response = await cartAPI.getCart();
+      setCart(response.data.cart);
+    } catch (error) {
+      console.error("Failed to fetch cart:", error);
+    }
+  };
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -66,6 +80,8 @@ export default function LandingPage() {
 
   const handleLogout = () => {
     localStorage.removeItem("luxe_session");
+    localStorage.removeItem("luxe_token");
+    localStorage.removeItem("luxe_refresh_token");
     setSession(null);
     navigate("/login");
   };
@@ -78,18 +94,51 @@ export default function LandingPage() {
     });
   };
 
-  const addToCart = (product) => {
-    setCart((prev) => {
-      const exists = prev.find((x) => x.id === product.id);
-      if (exists) return prev.map((x) => x.id === product.id ? { ...x, qty: x.qty + 1 } : x);
-      return [...prev, { ...product, qty: 1 }];
-    });
-    showToast(`${product.name} added to cart`);
+  const addToCart = async (product) => {
+    if (!localStorage.getItem("luxe_token")) {
+      showToast("Please login to add items to cart");
+      setTimeout(() => navigate("/login"), 1000);
+      return;
+    }
+    try {
+      // For backend products (with _id), use productId
+      // For demo products, use local state
+      if (product._id) {
+        await cartAPI.addItem(product._id, 1);
+        await fetchCart();
+      } else {
+        // Demo product - add to local cart
+        setCart((prev) => {
+          const items = prev.items || [];
+          const exists = items.find((x) => x.localId === product.id);
+          const updatedItems = exists
+            ? items.map((x) => x.localId === product.id ? { ...x, quantity: x.quantity + 1 } : x)
+            : [...items, { localId: product.id, product: { name: product.name }, price: product.price, quantity: 1 }];
+          return { ...prev, items: updatedItems, subtotal: updatedItems.reduce((s, i) => s + i.price * i.quantity, 0), total: updatedItems.reduce((s, i) => s + i.price * i.quantity, 0) };
+        });
+      }
+      showToast(`${product.name} added to cart`);
+    } catch (error) {
+      showToast(error.message || "Failed to add item");
+    }
   };
 
-  const removeFromCart = (id) => setCart((prev) => prev.filter((x) => x.id !== id));
-  const cartTotal = cart.reduce((sum, x) => sum + x.price * x.qty, 0);
-  const cartCount = cart.reduce((sum, x) => sum + x.qty, 0);
+  const removeFromCart = async (itemId, isLocal) => {
+    if (isLocal) {
+      setCart((prev) => ({ ...prev, items: prev.items.filter((x) => x.localId !== itemId) }));
+      return;
+    }
+    try {
+      await cartAPI.removeItem(itemId);
+      await fetchCart();
+      showToast("Item removed from cart");
+    } catch (error) {
+      showToast("Failed to remove item");
+    }
+  };
+  const cartItems = cart?.items || [];
+  const cartTotal = cart?.total || 0;
+  const cartCount = cartItems.reduce((sum, x) => sum + x.quantity, 0);
 
   const filters = ["All", "Men", "Women", "Bags", "Jewelry"];
   const filteredProducts = activeFilter === "All"
@@ -139,7 +188,7 @@ export default function LandingPage() {
                 </div>
                 <div className="avatar-dropdown">
                   <p className="dd-name">{session.name}</p>
-                  <a href="#" className="dd-link">My Orders</a>
+                  <a href="#" className="dd-link" onClick={() => navigate("/orders")}>My Orders</a>
                   <a href="#" className="dd-link">Wishlist</a>
                   <button className="dd-logout" onClick={handleLogout}>Sign Out</button>
                 </div>
@@ -406,7 +455,7 @@ export default function LandingPage() {
           <h3>Your Cart ({cartCount})</h3>
           <button className="cart-close" onClick={() => setCartOpen(false)}>✕</button>
         </div>
-        {cart.length === 0 ? (
+        {cartItems.length === 0 ? (
           <div className="cart-empty">
             <span className="cart-empty-icon">🛍</span>
             <p>Your cart is empty</p>
@@ -415,14 +464,14 @@ export default function LandingPage() {
         ) : (
           <>
             <div className="cart-items">
-              {cart.map((item) => (
-                <div key={item.id} className="cart-item">
-                  <div className="cart-item-emoji">{item.emoji}</div>
+              {cartItems.map((item) => (
+                <div key={item._id || item.localId} className="cart-item">
+                  <div className="cart-item-emoji">📦</div>
                   <div className="cart-item-info">
-                    <p className="ci-name">{item.name}</p>
-                    <p className="ci-price">₹{(item.price * item.qty).toLocaleString("en-IN")} × {item.qty}</p>
+                    <p className="ci-name">{item.product?.name}</p>
+                    <p className="ci-price">₹{(item.price * item.quantity).toLocaleString("en-IN")} × {item.quantity}</p>
                   </div>
-                  <button className="ci-remove" onClick={() => removeFromCart(item.id)}>✕</button>
+                  <button className="ci-remove" onClick={() => removeFromCart(item._id || item.localId, !item._id)}>✕</button>
                 </div>
               ))}
             </div>
@@ -431,7 +480,7 @@ export default function LandingPage() {
                 <span>Total</span>
                 <span className="cart-total-amt">₹{cartTotal.toLocaleString("en-IN")}</span>
               </div>
-              <button className="checkout-btn">Proceed to Checkout →</button>
+              <button className="checkout-btn" onClick={() => { setCartOpen(false); navigate("/checkout"); }}>Proceed to Checkout →</button>
             </div>
           </>
         )}
